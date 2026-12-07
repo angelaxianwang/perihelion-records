@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perihelion Records</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;1,6..96,400&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one screen, no page scroll. An engraved star chart fills the
+   window; the label's record turns at the centre and six artists orbit it.
+   Editorial type sits in the corners; a panel slides in when you pick a planet. */
+:root {
+  color-scheme: light;
+  --paper: #f6f5f1;
+  --ink: #151515;
+  --ink-2: #6f6b63;
+  --hair: color-mix(in srgb, var(--ink) 14%, transparent);
+  --accent: #ff4f00;            /* only for what is selected or playing */
+  --font-display: "Bodoni Moda", Didot, "Bodoni 72", Georgia, serif;
+  --font-body: "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --gutter: 32px;
+  --dock-h: 92px;
+  --panel-w: min(520px, 40vw);
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+  --dur-panel: 700ms;
+  --ticker-dur: 48s;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--font-body); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.mono { font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+
+.app { position: relative; height: 100%; }
+#sky { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - var(--dock-h)); display: block; touch-action: none; }
+
+/* corners */
+.intro { position: absolute; top: 28px; left: var(--gutter); max-width: 400px; pointer-events: none; z-index: 2; }
+.intro p { font-size: 15px; line-height: 1.4; margin: 0; }
+.intro h1 { font-family: var(--font-display); font-weight: 400; font-size: clamp(2.1rem, 3.4vw, 3.3rem); line-height: 1.02; letter-spacing: -0.015em; margin: 14px 0 0; text-wrap: balance; }
+.intro h1 em { font-style: italic; }
+.readout { position: absolute; top: 30px; right: var(--gutter); text-align: right; line-height: 1.9; z-index: 2; transition: opacity 300ms; font-variant-numeric: tabular-nums; }
+.app.focused .readout { opacity: 0; }
+.hint { position: absolute; left: var(--gutter); bottom: calc(var(--dock-h) + 20px); color: var(--ink-2); z-index: 2; pointer-events: none; }
+
+/* dock: timeline + ticker */
+.dock { position: absolute; left: 0; right: 0; bottom: 0; height: var(--dock-h); border-top: 1px solid var(--ink); background: var(--paper); z-index: 4; }
+.timeline { position: relative; height: 56px; margin: 0 var(--gutter); touch-action: none; cursor: ew-resize; user-select: none; }
+.tl-line { position: absolute; left: 0; right: 0; top: 34px; height: 1px; background: var(--ink); }
+.tl-year { position: absolute; top: 34px; transform: translateX(-50%); }
+.tl-year i { display: block; width: 1px; height: 8px; background: var(--ink); margin: 0 auto; }
+.tl-year span { display: block; margin-top: 3px; color: var(--ink-2); font-size: 10px; }
+.tl-release { position: absolute; top: 30px; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--paper); border: 1px solid var(--ink); }
+.tl-release span { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 9px; color: var(--ink-2); }
+.tl-release.passed { background: var(--ink); }
+.tl-handle { position: absolute; top: 6px; bottom: 6px; width: 0; border-left: 1.5px solid var(--accent); pointer-events: none; }
+.tl-handle span { position: absolute; top: 0; left: 6px; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ticker { border-top: 1px solid var(--hair); overflow: hidden; height: 36px; display: flex; align-items: center; }
+.ticker-track { display: flex; gap: 56px; padding-left: 56px; white-space: nowrap; animation: ticker var(--ticker-dur) linear infinite; }
+.ticker-track span::before { content: "✦"; margin-right: 12px; color: var(--accent); }
+@keyframes ticker { to { transform: translateX(-50%); } }
+
+/* panel */
+.panel {
+  position: absolute; top: 0; right: 0; bottom: var(--dock-h); width: var(--panel-w); z-index: 3;
+  background: var(--paper); border-left: 1px solid var(--ink);
+  transform: translateX(101%); transition: transform var(--dur-panel) var(--ease);
+  display: flex; flex-direction: column; gap: 20px; padding: 28px var(--gutter) 24px; overflow-y: auto;
+}
+.app.focused .panel { transform: none; }
+.panel-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.close { background: none; border: 1px solid var(--ink); width: 34px; height: 34px; border-radius: 50%; cursor: pointer; font-size: 18px; line-height: 1; }
+.close:hover { background: var(--ink); color: var(--paper); }
+.panel h2 { font-family: var(--font-display); font-weight: 400; font-size: clamp(3rem, 5.4vw, 5.25rem); line-height: 0.92; letter-spacing: -0.025em; margin: 0; text-wrap: balance; }
+.bio { font-size: 17px; line-height: 1.45; margin: 0; max-width: 40ch; }
+.meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; border-top: 1px solid var(--ink); padding-top: 12px; margin: 0; }
+.meta dt { font-weight: 700; font-size: 14px; }
+.meta dd { margin: 4px 0 0; font-size: 14px; line-height: 1.35; }
+.player { display: flex; align-items: center; gap: 16px; }
+.play { flex: none; width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--ink); background: none; cursor: pointer; display: grid; place-items: center; transition: background 200ms, border-color 200ms; }
+.play svg { width: 18px; height: 18px; fill: currentColor; }
+.play:hover { background: var(--ink); color: var(--paper); }
+.app.playing .play { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+.now { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.now-line { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.wave { width: 100%; height: 48px; display: block; }
+.tracks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.tracks li { display: grid; grid-template-columns: 32px 1fr auto; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--hair); font-size: 15px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.tracks li:hover { color: var(--accent); }
+.tracks li .n, .tracks li .t { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); padding-top: 2px; }
+.tracks li.current { color: var(--accent); }
+.tracks li.current .n, .tracks li.current .t { color: var(--accent); }
+
+/* chart (svg) */
+.star { fill: var(--ink); }
+.chart-line { stroke: var(--hair); stroke-width: 1; }
+.tick { stroke: var(--ink); stroke-width: 1; opacity: 0.3; }
+.tick.major { opacity: 0.75; }
+.tick-label { fill: var(--ink-2); font: 400 10px var(--font-mono); }
+#system { transition: transform var(--dur-panel) var(--ease), opacity 400ms; }
+.app.focused #system { transform: translateX(-240px); }
+.orbit { fill: none; stroke: var(--ink); stroke-width: 1; opacity: 0.3; stroke-dasharray: 2 5; transition: opacity 300ms; }
+.orbit.hot { opacity: 0.9; stroke-dasharray: none; }
+.planet { cursor: grab; transition: opacity 400ms; }
+.planet.dragging { cursor: grabbing; }
+.app.focused .planet:not(.focus), .app.focused .orbit:not(.hot) { opacity: 0.25; }
+.planet-body { stroke: var(--ink); stroke-width: 1.3; }
+.planet-shade { fill: var(--paper); opacity: 0.0; }
+.planet.focus .planet-body { stroke: var(--accent); stroke-width: 2.4; }
+.planet-ring { fill: none; stroke: var(--ink); stroke-width: 1.2; }
+.planet-label { font: 500 10.5px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; fill: var(--ink); }
+.planet.focus .planet-label { fill: var(--accent); }
+.moon { fill: var(--paper); stroke: var(--ink); stroke-width: 1; }
+.app.playing .planet.focus .moon.lit { fill: var(--accent); stroke: var(--accent); }
+.pulse { fill: none; stroke: var(--accent); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: pulse 1400ms var(--ease) forwards; pointer-events: none; }
+@keyframes pulse { from { transform: scale(0.3); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+.disc { fill: var(--ink); }
+.groove { fill: none; stroke: var(--paper); stroke-width: 0.6; opacity: 0.16; }
+.record-label { fill: var(--paper); transition: fill 300ms; }
+.app.playing .record-label { fill: var(--accent); }
+.label-text { font: 500 8.5px var(--font-mono); letter-spacing: 0.24em; fill: var(--ink); }
+.sheen { fill: var(--paper); opacity: 0.07; }
+.tonearm-arm { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.tonearm-head { fill: var(--ink); }
+.tonearm-base { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
+.comet { cursor: pointer; }
+.comet-head { fill: var(--ink); }
+.comet-tail { fill: none; stroke-width: 2; stroke-linecap: round; }
+.comet-label { font: 500 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--ink); }
+.comet.caught .comet-head { fill: var(--accent); }
+.comet.caught .comet-label { fill: var(--accent); }
+
+@media (max-width: 760px) {
+  :root { --gutter: 18px; --panel-w: 100%; }
+  .intro h1 { font-size: 1.8rem; }
+  .intro { max-width: 260px; }
+  .readout { display: none; }
+  .panel { top: 38%; border-left: 0; border-top: 1px solid var(--ink); transform: translateY(105%); }
+  .app.focused .panel { transform: none; }
+  .app.focused #system { transform: translateY(-160px); }
+  .hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track { animation: none; }
+  .panel, #system { transition: none; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <svg id="sky" viewBox="-700 -400 1400 800" preserveAspectRatio="xMidYMid meet" aria-label="An orrery of the label's six artists orbiting a turning record">
+    <defs>
+      <pattern id="hatch-dots" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.9" fill="#151515"/></pattern>
+      <pattern id="hatch-lines" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4" stroke="#151515" stroke-width="1"/></pattern>
+      <pattern id="hatch-fine" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)"><line x1="0" y1="0" x2="0" y2="2.6" stroke="#151515" stroke-width="0.8"/></pattern>
+      <pattern id="hatch-cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5M0 0H5" stroke="#151515" stroke-width="0.9"/></pattern>
+      <pattern id="hatch-rows" width="4" height="3" patternUnits="userSpaceOnUse"><line x1="0" y1="1.5" x2="4" y2="1.5" stroke="#151515" stroke-width="0.9"/></pattern>
+      <pattern id="hatch-solid" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#151515"/></pattern>
+      <path id="labelPath" d="M -27 0 a 27 27 0 1 1 54 0 a 27 27 0 1 1 -54 0"/>
+    </defs>
+    <g id="stars" data-id="stars"></g>
+    <g id="chart" data-id="chart"></g>
+    <g id="system" data-id="system">
+      <g id="orbits" data-id="orbits"></g>
+      <g id="back" data-id="far-side"></g>
+      <g id="record" data-id="record">
+        <g id="record-flat">
+          <g id="record-spin" data-id="record-spin"></g>
+          <ellipse class="sheen" data-id="record-sheen" cx="-34" cy="-30" rx="58" ry="26" transform="rotate(-35)"/>
+        </g>
+      </g>
+      <g id="tonearm" data-id="tonearm" transform="translate(152 -66)">
+        <g id="tonearm-swing">
+          <path class="tonearm-arm" d="M0 0 L -8 86 L -36 116"/>
+          <rect class="tonearm-head" x="-46" y="110" width="18" height="12" rx="2" transform="rotate(38 -37 116)"/>
+        </g>
+        <circle class="tonearm-base" r="13"/>
+        <circle class="tonearm-base" r="5"/>
+      </g>
+      <g id="front" data-id="near-side"></g>
+      <g id="fx" data-id="fx"></g>
+    </g>
+    <g id="comets" data-id="comets"></g>
+  </svg>
+
+  <header class="intro">
+    <p>Perihelion Records, Bergen.<br>Independent since 2019.</p>
+    <h1 data-id="headline">Six artists in <em>slow</em> orbit around one turntable.</h1>
+  </header>
+  <div class="readout mono" data-id="readout">
+    <div>Epoch <span id="epoch-readout">2026.90</span></div>
+    <div><span id="rpm-readout">33⅓</span> rpm</div>
+    <div>6 bodies · 17 moons</div>
+  </div>
+  <p class="hint mono" data-id="hint">Click a planet to listen · drag it to move its orbit · catch a comet</p>
+
+  <aside class="panel" id="panel" data-id="panel" aria-hidden="true">
+    <div class="panel-top">
+      <span class="mono" id="p-index" data-id="panel-index"></span>
+      <button class="close" id="p-close" type="button" aria-label="Close" data-id="panel-close">×</button>
+    </div>
+    <h2 id="p-name" data-id="panel-name"></h2>
+    <p class="bio" id="p-bio" data-id="panel-bio"></p>
+    <dl class="meta" data-id="panel-meta">
+      <div><dt>Record</dt><dd id="p-record"></dd></div>
+      <div><dt>Moons</dt><dd id="p-moons"></dd></div>
+      <div><dt>Next transit</dt><dd id="p-next"></dd></div>
+    </dl>
+    <div class="player" data-id="player">
+      <button class="play" id="p-play" type="button" aria-label="Play" data-id="play">
+        <svg viewBox="0 0 18 18" id="play-icon"><path d="M4 2 L16 9 L4 16 Z"/></svg>
+      </button>
+      <div class="now">
+        <div class="now-line mono"><span id="p-track" data-id="now-track"></span><span id="p-time" data-id="now-time">0:00</span></div>
+        <canvas class="wave" id="wave" data-id="waveform"></canvas>
+      </div>
+    </div>
+    <ol class="tracks" id="p-tracks" data-id="tracklist"></ol>
+  </aside>
+
+  <footer class="dock" data-id="dock">
+    <div class="timeline mono" id="timeline" data-id="timeline">
+      <div class="tl-line"></div>
+      <div class="tl-handle" id="tl-handle" data-id="timeline-handle"><span id="tl-label">2026.9</span></div>
+    </div>
+    <div class="ticker mono" data-id="ticker"><div class="ticker-track" id="ticker-track"></div></div>
+  </footer>
+</div>
+
+<script>
+/* ---------- CONFIG: every number and every artist lives here ---------- */
+const CONFIG = {
+  seed: 1977,
+  tilt: 0.46,                 // b/a of every orbit: how far the chart is tipped toward you
+  years: [2019, 2027],
+  startEpoch: 2026.6,
+  secondsPerYear: 36,         // how fast the timeline runs on its own
+  hoverSpeed: 0.2,            // a hovered planet slows to this share of its speed
+  focusSpeed: 0.25,           // every other planet while a panel is open
+  depthScale: [0.82, 1.12],   // planet size on the far side and the near side
+  orbitLimits: [140, 560],    // where a dragged orbit can go
+  record: { r: 108, rpm: 33.333, playRpm: 45 },
+  tonearm: { rest: 0, play: 20, travel: 9, ease: 0.07 },
+  comet: { everyMs: 6500, durationMs: 2800, tail: 16, holdMs: 2600 },
+  playSpeed: 14,              // track seconds per real second, so a song passes in ~25s
+  stars: 160,
+  artists: [
+    { id: "mira-okafor", name: "Mira Okafor", genre: "Ambient piano", a: 158, period: 24, phase: 0.4, r: 12, hatch: "dots", moons: 2,
+      bio: "Records an upright piano inside a disused grain silo outside Tromsø. The reverb is the silo.",
+      record: "Silo Hours (2021)", release: 2021.4, next: "Tromsø · 14.01.2028",
+      tracks: [["Silo Hours", 372], ["Grain", 280], ["Low Sun", 303], ["Ninety Days", 441]] },
+    { id: "the-lowlands", name: "The Lowlands", genre: "Folk five-piece", a: 224, period: 32, phase: 2.1, r: 15, hatch: "rows", moons: 3,
+      bio: "Five siblings from the Fens who only tour by narrowboat, so every show is on a river.",
+      record: "Drainage (2019)", release: 2019.8, next: "Ely · 22.02.2028",
+      tracks: [["Drainage", 228], ["Wash", 242], ["Ely in Fog", 211], ["Sluice Gate", 310]] },
+    { id: "saltglass", name: "Saltglass", genre: "Electronic duo", a: 292, period: 41, phase: 4.0, r: 17, hatch: "lines", moons: 1, ring: true,
+      bio: "Two former glassblowers who sample the furnace. Every kick drum started life at 1,100 °C.",
+      record: "Annealing (2023)", release: 2023.2, next: "Rotterdam · 09.03.2028",
+      tracks: [["Gather", 295], ["Annealing", 390], ["Punty", 224], ["Cullet", 312]] },
+    { id: "juno-vale", name: "Juno Vale", genre: "Jazz vocals", a: 360, period: 52, phase: 5.4, r: 14, hatch: "fine", moons: 4,
+      bio: "Sings standards a quarter-tone flat on purpose, with a trio that follows her down.",
+      record: "Half Flat (2022)", release: 2022.6, next: "Lisbon · 03.12.2027",
+      tracks: [["Half Flat", 258], ["Green Room Blue", 302], ["Night Bus", 237], ["Late Set", 400]] },
+    { id: "hollow-pine", name: "Hollow Pine", genre: "Post-rock", a: 430, period: 66, phase: 1.2, r: 17, hatch: "lines", moons: 2,
+      bio: "Builds every song from one field recording of a spruce forest the morning after snowfall.",
+      record: "Snowload (2024)", release: 2024.9, next: "Oslo · 18.04.2028",
+      tracks: [["Snowload", 492], ["Creak", 365], ["Windthrow", 571], ["First Melt", 464]] },
+    { id: "desmond-ray", name: "Desmond Ray", genre: "Soul", a: 505, period: 84, phase: 3.1, r: 13, hatch: "cross", moons: 5,
+      bio: "Drives the number 9 bus and records on his days off. Three albums, and his first live shows this winter.",
+      record: "Day Off (2026)", release: 2026.3, next: "Glasgow · 30.11.2027",
+      tracks: [["Day Off", 210], ["Route 9", 251], ["Last Stop, Stay", 238], ["Depot Lights", 287]] }
+  ]
+};
+
+/* ---------- helpers ---------- */
+const NS = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+function svgEl(name, attrs, parent) {
+  const n = document.createElementNS(NS, name);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const TAU = Math.PI * 2;
+const K = CONFIG.tilt;
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmt = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const app = $("app"), sky = $("sky");
+
+/* ---------- stars and the chart ---------- */
+const stars = [];
+(function buildStars() {
+  const rand = mulberry32(CONFIG.seed);
+  const g = $("stars");
+  for (let i = 0; i < CONFIG.stars; i++) {
+    const cx = rand() * 1500 - 750, cy = rand() * 860 - 430, r = 0.5 + rand() * 1.3;
+    if ((cx < -300 && cy < -160) || (cx > 470 && cy < -290)) continue;   // keep the corner type clean
+    const el = svgEl("circle", { class: "star", "data-id": "star-" + i, cx: cx.toFixed(1), cy: cy.toFixed(1), r: r.toFixed(2) }, g);
+    stars.push({ el, phase: rand() * TAU, speed: 0.4 + rand() * 1.6, base: 0.25 + rand() * 0.6 });
+  }
+})();
+(function buildChart() {
+  const g = $("chart");
+  svgEl("line", { class: "chart-line", x1: -700, y1: 0, x2: 700, y2: 0 }, g);
+  svgEl("line", { class: "chart-line", x1: 0, y1: -400, x2: 0, y2: 400 }, g);
+  const A = 590;
+  for (let d = 0; d < 360; d += 5) {
+    const t = d * Math.PI / 180;
+    const major = d % 30 === 0;
+    const len = major ? 14 : 6;
+    const x = Math.cos(t), y = Math.sin(t) * K;
+    const n = Math.hypot(x, y);
+    svgEl("line", { class: "tick" + (major ? " major" : ""), x1: (A * x).toFixed(1), y1: (A * y).toFixed(1), x2: ((A + len) * x / 1).toFixed(1), y2: ((A + len) * y).toFixed(1) }, g);
+    if (major) svgEl("text", { class: "tick-label", x: ((A + 26) * x).toFixed(1), y: ((A + 26) * y + 3).toFixed(1), "text-anchor": "middle" }, g).textContent = d + "°";
+  }
+})();
+
+/* ---------- the record ---------- */
+const spin = $("record-spin");
+(function buildRecord() {
+  const R = CONFIG.record.r;
+  $("record-flat").setAttribute("transform", "scale(1 " + K + ")");
+  svgEl("circle", { class: "disc", "data-id": "record-disc", r: R }, spin);
+  for (let r = R - 6; r > 40; r -= 3.2) svgEl("circle", { class: "groove", r: r.toFixed(1) }, spin);
+  svgEl("circle", { class: "record-label", "data-id": "record-label", r: 36 }, spin);
+  const t = svgEl("text", { class: "label-text" }, spin);
+  const tp = svgEl("textPath", { href: "#labelPath" }, t);
+  tp.textContent = "PERIHELION · RECORDS · BERGEN · 33⅓ ·";
+  svgEl("circle", { r: 3, fill: "#151515", "data-id": "record-spindle" }, spin);
+})();
+
+/* ---------- planets ---------- */
+const planets = CONFIG.artists.map((A, i) => {
+  const orbit = svgEl("ellipse", { class: "orbit", "data-id": "orbit-" + A.id, cx: 0, cy: 0, rx: A.a, ry: A.a * K }, $("orbits"));
+  const g = svgEl("g", { class: "planet", "data-id": "planet-" + A.id, tabindex: 0, role: "button", "aria-label": A.name }, $("front"));
+  const body = svgEl("g", {}, g);
+  const moonsG = svgEl("g", { "data-id": "moons-" + A.id }, body);
+  const moons = [];
+  for (let m = 0; m < A.moons; m++) {
+    moons.push({ el: svgEl("circle", { class: "moon", "data-id": "moon-" + A.id + "-" + (m + 1), r: 2.6 }, moonsG), dist: A.r + 9 + m * 6, speed: 1.6 - m * 0.22, phase: m * 2.1 });
+  }
+  if (A.ring) svgEl("ellipse", { class: "planet-ring", "data-id": "ring-" + A.id, rx: A.r * 1.9, ry: A.r * 0.55, transform: "rotate(-14)" }, body);
+  svgEl("circle", { class: "planet-body", "data-id": "body-" + A.id, r: A.r, fill: "url(#hatch-" + A.hatch + ")" }, body);
+  const label = svgEl("text", { class: "planet-label", x: A.r + 10, y: 4 }, g);
+  label.textContent = A.name;
+  return { A, i, g, body, moons, label, orbit, a: A.a, theta: A.phase, speedFactor: 1, hover: false, side: "front", x: 0, y: 0 };
+});
+
+/* ---------- tonearm ---------- */
+const swing = $("tonearm-swing");
+let armAngle = CONFIG.tonearm.rest;
+
+/* ---------- state ---------- */
+const span = CONFIG.years[1] - CONFIG.years[0];
+const state = {
+  simTime: (CONFIG.startEpoch - CONFIG.years[0]) * CONFIG.secondsPerYear,
+  focus: null, playing: false, track: 0, trackPos: 0,
+  scrubbing: false, recordAngle: 0, rpm: CONFIG.record.rpm
+};
+window.PERIHELION_STATE = { state, planets, CONFIG };
+const epochOf = (t) => CONFIG.years[0] + ((t / CONFIG.secondsPerYear) % span + span) % span;
+function syncThetas() { for (const p of planets) p.theta = p.A.phase + TAU * state.simTime / p.A.period; }
+syncThetas();
+
+/* ---------- timeline ---------- */
+const tl = $("timeline"), tlHandle = $("tl-handle"), tlLabel = $("tl-label");
+const releaseMarks = [];
+for (let y = CONFIG.years[0]; y <= CONFIG.years[1]; y++) {
+  const d = document.createElement("div");
+  d.className = "tl-year";
+  d.style.left = ((y - CONFIG.years[0]) / span * 100) + "%";
+  d.innerHTML = "<i></i><span>" + y + "</span>";
+  tl.appendChild(d);
+}
+for (const p of planets) {
+  const d = document.createElement("div");
+  d.className = "tl-release";
+  d.dataset.id = "release-" + p.A.id;
+  d.style.left = ((p.A.release - CONFIG.years[0]) / span * 100) + "%";
+  d.innerHTML = "<span></span>";
+  d.querySelector("span").textContent = p.A.record.replace(/ \(\d+\)$/, "");
+  tl.appendChild(d);
+  releaseMarks.push({ el: d, p });
+}
+function setEpochFromX(clientX) {
+  const r = tl.getBoundingClientRect();
+  const f = clamp((clientX - r.left) / r.width, 0, 0.9999);
+  state.simTime = f * span * CONFIG.secondsPerYear;
+  syncThetas();
+  lastEpoch = epochOf(state.simTime);
+}
+tl.addEventListener("pointerdown", (e) => { state.scrubbing = true; tl.setPointerCapture(e.pointerId); setEpochFromX(e.clientX); });
+tl.addEventListener("pointermove", (e) => { if (state.scrubbing) setEpochFromX(e.clientX); });
+tl.addEventListener("pointerup", () => { state.scrubbing = false; });
+tl.addEventListener("pointercancel", () => { state.scrubbing = false; });
+
+/* ---------- ticker ---------- */
+(function buildTicker() {
+  const items = ["Now in orbit: six artists, seventeen singles"].concat(
+    CONFIG.artists.map(a => a.name + " · " + a.next),
+    ["New: " + CONFIG.artists[5].record]
+  );
+  const track = $("ticker-track");
+  for (let k = 0; k < 2; k++) items.forEach((t, i) => {
+    const s = document.createElement("span");
+    s.dataset.id = "ticker-" + k + "-" + i;
+    s.textContent = t;
+    track.appendChild(s);
+  });
+})();
+
+/* ---------- pointer: hover, drag orbits, click to focus ---------- */
+function toSystem(evt) {
+  const pt = sky.createSVGPoint();
+  pt.x = evt.clientX; pt.y = evt.clientY;
+  return pt.matrixTransform($("orbits").getScreenCTM().inverse());
+}
+function toSky(evt) {
+  const pt = sky.createSVGPoint();
+  pt.x = evt.clientX; pt.y = evt.clientY;
+  return pt.matrixTransform(sky.getScreenCTM().inverse());
+}
+let drag = null;
+planets.forEach((p) => {
+  p.g.addEventListener("pointerenter", () => { p.hover = true; p.orbit.classList.add("hot"); });
+  p.g.addEventListener("pointerleave", () => { p.hover = false; if (state.focus !== p) p.orbit.classList.remove("hot"); });
+  p.g.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    drag = { p, x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+    p.g.setPointerCapture(e.pointerId);
+  });
+  p.g.addEventListener("pointermove", (e) => {
+    if (!drag || drag.p !== p) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.moved = true;
+    p.g.classList.add("dragging");
+    const s = toSystem(e);
+    const a = clamp(Math.hypot(s.x, s.y / K), CONFIG.orbitLimits[0], CONFIG.orbitLimits[1]);
+    p.a = a;
+    p.theta = Math.atan2(s.y / K, s.x);
+    p.orbit.setAttribute("rx", a.toFixed(1));
+    p.orbit.setAttribute("ry", (a * K).toFixed(1));
+  });
+  p.g.addEventListener("pointerup", (e) => {
+    if (!drag || drag.p !== p) return;
+    p.g.classList.remove("dragging");
+    const moved = drag.moved;
+    drag = null;
+    if (moved) {
+      // keep its new orbit, and keep the timeline honest about where it is
+      p.A.phase = p.theta - TAU * state.simTime / p.A.period;
+    } else {
+      setFocus(p);
+    }
+  });
+  p.g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setFocus(p); } });
+});
+let skyDown = null;
+sky.addEventListener("pointerdown", (e) => { skyDown = { x: e.clientX, y: e.clientY }; });
+sky.addEventListener("pointerup", (e) => {
+  if (skyDown && Math.hypot(e.clientX - skyDown.x, e.clientY - skyDown.y) < 5 && state.focus && !e.target.closest(".planet, .comet")) setFocus(null);
+  skyDown = null;
+});
+let parallax = { x: 0, y: 0, tx: 0, ty: 0 };
+app.addEventListener("pointermove", (e) => {
+  parallax.tx = (e.clientX / innerWidth - 0.5) * -24;
+  parallax.ty = (e.clientY / innerHeight - 0.5) * -16;
+});
+
+/* ---------- panel ---------- */
+const panel = $("panel");
+function setFocus(p) {
+  if (state.focus) { state.focus.g.classList.remove("focus"); state.focus.orbit.classList.remove("hot"); }
+  state.focus = p;
+  if (!p) {
+    app.classList.remove("focused");
+    panel.setAttribute("aria-hidden", "true");
+    setPlaying(false);
+    return;
+  }
+  p.g.classList.add("focus");
+  p.orbit.classList.add("hot");
+  app.classList.add("focused");
+  panel.setAttribute("aria-hidden", "false");
+  const A = p.A;
+  $("p-index").textContent = String(p.i + 1).padStart(2, "0") + " / 06 · " + A.genre;
+  $("p-name").textContent = A.name;
+  $("p-bio").textContent = A.bio;
+  $("p-record").textContent = A.record;
+  $("p-moons").textContent = A.moons + (A.moons === 1 ? " single" : " singles");
+  $("p-next").textContent = A.next;
+  const ol = $("p-tracks");
+  ol.replaceChildren();
+  A.tracks.forEach(([title, len], i) => {
+    const li = document.createElement("li");
+    li.dataset.id = "track-" + A.id + "-" + (i + 1);
+    li.innerHTML = '<span class="n"></span><span class="title"></span><span class="t"></span>';
+    li.querySelector(".n").textContent = String(i + 1).padStart(2, "0");
+    li.querySelector(".title").textContent = title;
+    li.querySelector(".t").textContent = fmt(len);
+    li.addEventListener("click", () => { state.track = i; state.trackPos = 0; setPlaying(true); });
+    ol.appendChild(li);
+  });
+  state.track = 0; state.trackPos = 0;
+  setPlaying(false);
+}
+function setPlaying(on) {
+  state.playing = !!on && !!state.focus;
+  app.classList.toggle("playing", state.playing);
+  $("p-play").setAttribute("aria-label", state.playing ? "Pause" : "Play");
+  $("play-icon").innerHTML = state.playing ? '<rect x="3" y="2" width="4" height="14"/><rect x="11" y="2" width="4" height="14"/>' : '<path d="M4 2 L16 9 L4 16 Z"/>';
+  renderTrack();
+}
+function renderTrack() {
+  if (!state.focus) return;
+  const [title, len] = state.focus.A.tracks[state.track];
+  $("p-track").textContent = title;
+  $("p-time").textContent = fmt(state.trackPos) + " / " + fmt(len);
+  [...$("p-tracks").children].forEach((li, i) => li.classList.toggle("current", i === state.track && (state.playing || state.trackPos > 0)));
+  state.focus.moons.forEach((m, i) => m.el.classList.toggle("lit", i === state.track % state.focus.moons.length));
+}
+$("p-play").addEventListener("click", () => setPlaying(!state.playing));
+$("p-close").addEventListener("click", () => setFocus(null));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setFocus(null);
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    const i = state.focus ? state.focus.i : -1;
+    const n = planets.length;
+    setFocus(planets[(i + (e.key === "ArrowRight" ? 1 : n - 1) + n) % n]);
+  }
+});
+
+/* ---------- waveform ---------- */
+const wave = $("wave"), wctx = wave.getContext("2d");
+function drawWave(now) {
+  if (!state.focus) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = wave.clientWidth, h = wave.clientHeight;
+  if (wave.width !== Math.round(w * dpr)) { wave.width = Math.round(w * dpr); wave.height = Math.round(h * dpr); }
+  wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  wctx.clearRect(0, 0, w, h);
+  const bars = 64, gap = 2, bw = (w - gap * (bars - 1)) / bars;
+  const rand = mulberry32(CONFIG.seed + state.focus.i * 31 + state.track * 7);
+  const [, len] = state.focus.A.tracks[state.track];
+  const prog = state.trackPos / len;
+  const css = getComputedStyle(document.documentElement);
+  const ink = css.getPropertyValue("--ink").trim(), accent = css.getPropertyValue("--accent").trim();
+  for (let i = 0; i < bars; i++) {
+    let v = 0.18 + rand() * 0.82;
+    if (state.playing) v *= 0.7 + 0.3 * Math.sin(now * 0.006 + i * 0.9);
+    const bh = Math.max(2, v * h);
+    wctx.fillStyle = i / bars < prog ? accent : ink;
+    wctx.globalAlpha = i / bars < prog ? 1 : 0.22;
+    wctx.fillRect(i * (bw + gap), (h - bh) / 2, bw, bh);
+  }
+  wctx.globalAlpha = 1;
+}
+
+/* ---------- comets (tour dates you can catch) ---------- */
+const comets = [];
+let cometCount = 0, nextComet = 1800;
+function spawnComet(now) {
+  const rand = mulberry32(CONFIG.seed + 1000 + cometCount);
+  const A = CONFIG.artists[cometCount % CONFIG.artists.length];
+  const leftToRight = rand() < 0.5;
+  const y0 = -380 + rand() * 220, y1 = y0 + 120 + rand() * 260;
+  const p0 = { x: leftToRight ? -760 : 760, y: y0 };
+  const p2 = { x: leftToRight ? 760 : -760, y: y1 };
+  const c = { x: (rand() - 0.5) * 400, y: y0 - 80 - rand() * 120 };
+  const n = cometCount++;
+  const g = svgEl("g", { class: "comet", "data-id": "comet-" + n }, $("comets"));
+  const grad = svgEl("linearGradient", { id: "tail-" + n, gradientUnits: "userSpaceOnUse" }, sky.querySelector("defs"));
+  svgEl("stop", { offset: 0, "stop-color": "#151515", "stop-opacity": 0 }, grad);
+  svgEl("stop", { offset: 1, "stop-color": "#151515", "stop-opacity": 0.9 }, grad);
+  const tail = svgEl("polyline", { class: "comet-tail", stroke: "url(#tail-" + n + ")" }, g);
+  const head = svgEl("circle", { class: "comet-head", r: 3.5 }, g);
+  svgEl("circle", { r: 16, fill: "transparent" }, g);
+  const label = svgEl("text", { class: "comet-label", dx: 10, dy: -8 }, g);
+  label.textContent = A.name;
+  const comet = { n, g, grad, tail, head, label, p0, c, p2, t: 0, trail: [], start: now, caught: 0, A, done: false };
+  g.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    comet.caught = performance.now();
+    g.classList.add("caught");
+    label.textContent = A.name + " · " + A.next;
+  });
+  comets.push(comet);
+}
+function bez(c, t) {
+  const u = 1 - t;
+  return { x: u * u * c.p0.x + 2 * u * t * c.c.x + t * t * c.p2.x, y: u * u * c.p0.y + 2 * u * t * c.c.y + t * t * c.p2.y };
+}
+function stepComets(now, dt) {
+  if (!reduceMotion && now > nextComet) { spawnComet(now); nextComet = now + CONFIG.comet.everyMs; }
+  for (let i = comets.length - 1; i >= 0; i--) {
+    const c = comets[i];
+    if (c.caught && now - c.caught < CONFIG.comet.holdMs) { /* held in place */ }
+    else {
+      if (c.caught) { c.caught = 0; c.g.classList.remove("caught"); c.label.textContent = c.A.name; }
+      c.t += dt * 1000 / CONFIG.comet.durationMs;
+    }
+    if (c.t >= 1) { c.g.remove(); c.grad.remove(); comets.splice(i, 1); continue; }
+    const p = bez(c, c.t);
+    c.trail.unshift(p);
+    if (c.trail.length > CONFIG.comet.tail) c.trail.pop();
+    c.head.setAttribute("cx", p.x.toFixed(1)); c.head.setAttribute("cy", p.y.toFixed(1));
+    c.label.setAttribute("x", p.x.toFixed(1)); c.label.setAttribute("y", p.y.toFixed(1));
+    c.tail.setAttribute("points", c.trail.map(q => q.x.toFixed(1) + "," + q.y.toFixed(1)).join(" "));
+    const end = c.trail[c.trail.length - 1];
+    c.grad.setAttribute("x1", end.x); c.grad.setAttribute("y1", end.y);
+    c.grad.setAttribute("x2", p.x); c.grad.setAttribute("y2", p.y);
+  }
+}
+
+/* ---------- release pulses ---------- */
+let lastEpoch = epochOf(state.simTime);
+function pulseAt(p) {
+  const c = svgEl("circle", { class: "pulse", cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: p.A.r + 6 }, $("fx"));
+  setTimeout(() => c.remove(), 1500);
+}
+
+/* ---------- main loop ---------- */
+let last = null;
+function frame(now) {
+  const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const motion = reduceMotion ? 0 : 1;
+
+  // time
+  if (!state.scrubbing) state.simTime += dt * motion;
+  const epoch = epochOf(state.simTime);
+  if (!state.scrubbing) {
+    for (const p of planets) {
+      if (epoch >= p.A.release && lastEpoch < p.A.release && epoch - lastEpoch < 1) pulseAt(p);
+    }
+  }
+  lastEpoch = epoch;
+  $("epoch-readout").textContent = epoch.toFixed(2);
+  const f = (epoch - CONFIG.years[0]) / span;
+  tlHandle.style.left = (f * 100) + "%";
+  tlLabel.textContent = epoch.toFixed(1);
+  for (const m of releaseMarks) m.el.classList.toggle("passed", epoch >= m.p.A.release);
+
+  // planets
+  for (const p of planets) {
+    const target = p.hover ? CONFIG.hoverSpeed : (state.focus && state.focus !== p ? CONFIG.focusSpeed : 1);
+    p.speedFactor += (target - p.speedFactor) * Math.min(1, dt * 4);
+    if (!state.scrubbing && !(drag && drag.p === p && drag.moved)) p.theta += dt * motion * TAU / p.A.period * p.speedFactor;
+    const x = p.a * Math.cos(p.theta), y = p.a * K * Math.sin(p.theta);
+    p.x = x; p.y = y;
+    const depth = (Math.sin(p.theta) + 1) / 2;
+    const s = CONFIG.depthScale[0] + (CONFIG.depthScale[1] - CONFIG.depthScale[0]) * depth;
+    p.g.setAttribute("transform", "translate(" + x.toFixed(1) + " " + y.toFixed(1) + ")");
+    p.body.setAttribute("transform", "scale(" + s.toFixed(3) + ")");
+    const side = y < 0 ? "back" : "front";
+    if (side !== p.side) { $(side).appendChild(p.g); p.side = side; }
+    for (const m of p.moons) {
+      const ang = m.phase + now / 1000 * m.speed * motion;
+      m.el.setAttribute("cx", (Math.cos(ang) * m.dist).toFixed(1));
+      m.el.setAttribute("cy", (Math.sin(ang) * m.dist * 0.5).toFixed(1));
+    }
+  }
+
+  // record and tonearm
+  const targetRpm = state.playing ? CONFIG.record.playRpm : CONFIG.record.rpm;
+  state.rpm += (targetRpm - state.rpm) * Math.min(1, dt * 2);
+  state.recordAngle = (state.recordAngle + dt * motion * state.rpm / 60 * 360) % 360;
+  spin.setAttribute("transform", "rotate(" + state.recordAngle.toFixed(2) + ")");
+  $("rpm-readout").textContent = Math.abs(state.rpm - 33.333) < 0.05 ? "33⅓" : state.rpm.toFixed(1);
+
+  if (state.playing && state.focus) {
+    const len = state.focus.A.tracks[state.track][1];
+    state.trackPos += dt * CONFIG.playSpeed;
+    if (state.trackPos >= len) { state.trackPos = 0; state.track = (state.track + 1) % state.focus.A.tracks.length; }
+    renderTrack();
+  }
+  let armTarget = CONFIG.tonearm.rest;
+  if (state.playing && state.focus) {
+    const len = state.focus.A.tracks[state.track][1];
+    armTarget = CONFIG.tonearm.play + CONFIG.tonearm.travel * (state.trackPos / len);
+  }
+  armAngle += (armTarget - armAngle) * CONFIG.tonearm.ease;
+  swing.setAttribute("transform", "rotate(" + armAngle.toFixed(2) + ")");
+
+  // stars twinkle and drift against the cursor
+  parallax.x += (parallax.tx - parallax.x) * 0.06;
+  parallax.y += (parallax.ty - parallax.y) * 0.06;
+  $("stars").setAttribute("transform", "translate(" + parallax.x.toFixed(2) + " " + parallax.y.toFixed(2) + ")");
+  $("chart").setAttribute("transform", "translate(" + (parallax.x * 0.3).toFixed(2) + " " + (parallax.y * 0.3).toFixed(2) + ")");
+  if (motion) for (const st of stars) st.el.setAttribute("opacity", (st.base + 0.35 * Math.sin(now / 1000 * st.speed + st.phase)).toFixed(2));
+
+  stepComets(now, dt * motion);
+  drawWave(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
